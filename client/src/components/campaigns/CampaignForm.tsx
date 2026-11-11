@@ -8,7 +8,7 @@ type CampaignFields = Pick<
   Campaign,
   "name" | "shortDescription" | "description" | "target" | "startDate" | "endDate"
 >;
-export type CampaignInput = CampaignFields & { imageUploads?: string[] };
+export type CampaignInput = CampaignFields & { imageUrls: string[]; imageUploads?: string[] };
 
 const MAX_CAMPAIGN_IMAGES = 8;
 const MAX_SOURCE_IMAGE_SIZE = 20 * 1024 * 1024;
@@ -95,8 +95,12 @@ export function CampaignForm({
   const [er, setEr] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [selectedImages, setSelectedImages] = useState<SelectedImage[]>([]);
+  const [existingImageUrls, setExistingImageUrls] = useState(() => {
+    const images = Array.from(new Set(initial?.imageUrls ?? []));
+    const cover = initial?.coverImageUrl;
+    return cover && !images.includes(cover) ? [...images, cover] : images;
+  });
   const previewUrls = useRef(new Set<string>());
-  const existingImageUrls = initial?.imageUrls ?? [];
 
   useEffect(
     () => () => {
@@ -112,10 +116,12 @@ export function CampaignForm({
     if (Object.keys(errors).length) return;
     setBusy(true);
     try {
-      const imageUploads = await Promise.all(
-        selectedImages.map(({ file }) => optimizeImage(file)),
-      );
-      await onSubmit({ ...v, ...(imageUploads.length ? { imageUploads } : {}) });
+      const imageUploads = await Promise.all(selectedImages.map(({ file }) => optimizeImage(file)));
+      await onSubmit({
+        ...v,
+        imageUrls: existingImageUrls,
+        ...(imageUploads.length ? { imageUploads } : {}),
+      });
     } catch (cause) {
       setEr((current) => ({
         ...current,
@@ -183,6 +189,11 @@ export function CampaignForm({
     setEr((current) => ({ ...current, images: "" }));
   };
 
+  const removeExistingImage = (url: string) => {
+    setExistingImageUrls((current) => current.filter((imageUrl) => imageUrl !== url));
+    setEr((current) => ({ ...current, images: "" }));
+  };
+
   const imageCount = existingImageUrls.length + selectedImages.length;
 
   return (
@@ -233,16 +244,28 @@ export function CampaignForm({
           />
         </Field>
         <Field label="Start date" htmlFor="sd" error={er.startDate}>
-          <input id="sd" type="date" className={inputCls} value={v.startDate} onChange={setField("startDate")} />
+          <input
+            id="sd"
+            type="date"
+            className={inputCls}
+            value={v.startDate}
+            onChange={setField("startDate")}
+          />
         </Field>
         <Field label="End date" htmlFor="ed" error={er.endDate}>
-          <input id="ed" type="date" className={inputCls} value={v.endDate} onChange={setField("endDate")} />
+          <input
+            id="ed"
+            type="date"
+            className={inputCls}
+            value={v.endDate}
+            onChange={setField("endDate")}
+          />
         </Field>
       </div>
       <Field
         label="Project and progress photos"
         htmlFor="campaign-images"
-        hint={`Add up to ${MAX_CAMPAIGN_IMAGES} JPEG, PNG, or WebP images. Large photos are optimized before upload.`}
+        hint={`Remove existing photos or add replacements. Keep up to ${MAX_CAMPAIGN_IMAGES} JPEG, PNG, or WebP images; large photos are optimized before upload.`}
         error={er.images}
       >
         <div className="space-y-3">
@@ -259,16 +282,27 @@ export function CampaignForm({
               disabled={imageCount >= MAX_CAMPAIGN_IMAGES}
             />
           </label>
-          <p className="text-xs text-muted-foreground">{imageCount} of {MAX_CAMPAIGN_IMAGES} photos selected</p>
+          <p className="text-xs text-muted-foreground">
+            {imageCount} of {MAX_CAMPAIGN_IMAGES} photos selected
+          </p>
           {imageCount > 0 && (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {existingImageUrls.map((url, index) => (
-                <img
-                  key={`${url}-${index}`}
-                  src={url}
-                  alt={`Campaign photo ${index + 1}`}
-                  className="aspect-[4/3] w-full rounded-xl border object-cover"
-                />
+                <div key={`${url}-${index}`} className="relative">
+                  <img
+                    src={url}
+                    alt={`Campaign photo ${index + 1}`}
+                    className="aspect-[4/3] w-full rounded-xl border object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remove campaign photo ${index + 1}`}
+                    onClick={() => removeExistingImage(url)}
+                    className="absolute right-2 top-2 grid size-8 place-items-center rounded-full bg-background/90 text-foreground shadow-sm hover:bg-destructive hover:text-destructive-foreground"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
               ))}
               {selectedImages.map((image, index) => (
                 <div key={image.previewUrl} className="relative">

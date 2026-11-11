@@ -4,12 +4,16 @@ import test from "node:test";
 import type { DemoUser } from "./api-context";
 import type { Campaign } from "./types";
 
-function context(path: string, method: string, cookie?: string) {
+function context(path: string, method: string, cookie?: string, data?: unknown) {
   const url = new URL(`http://localhost/api/${path}`);
   return {
     request: new Request(url, {
       method,
-      headers: cookie ? { cookie } : undefined,
+      headers: {
+        ...(cookie ? { cookie } : {}),
+        ...(data !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
     }),
     url,
     path: path.replace(/^\/+|\/+$/g, ""),
@@ -170,6 +174,45 @@ test("campaign links and subscription plans honor platform configuration", async
     );
     assert.equal(otherCampaignJoin?.status, 200);
     assert.equal(store.participants.filter((participant) => participant.campaignId === campaign.id).length, 3);
+
+    const firstImage = "/api/fundraising-profiles/images/11111111-1111-4111-8111-111111111111.jpg";
+    const secondImage = "/api/fundraising-profiles/images/22222222-2222-4222-8222-222222222222.jpg";
+    campaign.imageUrls = [firstImage, secondImage];
+    campaign.coverImageUrl = firstImage;
+    const removeCampaignPhoto = await handleCampaignRoutes(
+      context(
+        `campaigns/${campaign.id}`,
+        "PATCH",
+        `fundraise_session=${staffSessionId}`,
+        { imageUrls: [secondImage] },
+      ),
+    );
+    assert.equal(removeCampaignPhoto?.status, 200);
+    assert.deepEqual((await removeCampaignPhoto?.json() as Campaign).imageUrls, [secondImage]);
+    assert.equal(campaign.coverImageUrl, secondImage);
+
+    const rejectUnownedPhoto = await handleCampaignRoutes(
+      context(
+        `campaigns/${campaign.id}`,
+        "PATCH",
+        `fundraise_session=${staffSessionId}`,
+        { imageUrls: ["/api/fundraising-profiles/images/33333333-3333-4333-8333-333333333333.jpg"] },
+      ),
+    );
+    assert.equal(rejectUnownedPhoto?.status, 400);
+    assert.deepEqual(campaign.imageUrls, [secondImage]);
+
+    const removeAllCampaignPhotos = await handleCampaignRoutes(
+      context(
+        `campaigns/${campaign.id}`,
+        "PATCH",
+        `fundraise_session=${staffSessionId}`,
+        { imageUrls: [] },
+      ),
+    );
+    assert.equal(removeAllCampaignPhotos?.status, 200);
+    assert.deepEqual((await removeAllCampaignPhotos?.json() as Campaign).imageUrls, []);
+    assert.equal(campaign.coverImageUrl, undefined);
   } finally {
     store.campaigns = store.campaigns.filter((item) => item.id !== campaign.id && item.id !== fullCampaign.id);
     store.participants = store.participants.filter((item) => item.campaignId !== campaign.id && item.campaignId !== fullCampaign.id);

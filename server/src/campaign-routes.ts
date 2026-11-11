@@ -6,29 +6,57 @@ import { ProfileImageError, saveProfileImage } from "./profile-image-storage";
 const MAX_CAMPAIGN_IMAGES = 8;
 const MAX_CAMPAIGN_IMAGE_UPLOAD_SIZE = 12 * 1024 * 1024;
 
-async function appendCampaignImages(
+async function updateCampaignImages(
   campaign: Campaign,
   input: Record<string, unknown>,
 ) {
   const uploads = input.imageUploads;
+  const requestedImageUrls = input.imageUrls;
   delete input.imageUploads;
   delete input.imageUrls;
-  if (uploads === undefined) return undefined;
-  if (
-    !Array.isArray(uploads) ||
-    !uploads.every((item): item is string => typeof item === "string")
-  )
-    return error("Campaign images are invalid.");
-  if ((campaign.imageUrls?.length ?? 0) + uploads.length > MAX_CAMPAIGN_IMAGES)
+  let retainedImageUrls: string[] | undefined;
+  if (requestedImageUrls !== undefined) {
+    if (
+      !Array.isArray(requestedImageUrls) ||
+      !requestedImageUrls.every((item): item is string => typeof item === "string")
+    )
+      return error("Campaign images are invalid.");
+    const existingImageUrls = new Set([
+      ...(campaign.imageUrls ?? []),
+      ...(campaign.coverImageUrl ? [campaign.coverImageUrl] : []),
+    ]);
+    if (
+      new Set(requestedImageUrls).size !== requestedImageUrls.length ||
+      requestedImageUrls.some((imageUrl) => !existingImageUrls.has(imageUrl))
+    )
+      return error("Campaign images are invalid.");
+    retainedImageUrls = requestedImageUrls;
+  }
+  if (uploads === undefined && retainedImageUrls === undefined) return undefined;
+  const imagesToKeep = retainedImageUrls ?? campaign.imageUrls ?? [];
+  const newUploads =
+    uploads === undefined
+      ? []
+      : Array.isArray(uploads) && uploads.every((item): item is string => typeof item === "string")
+        ? uploads
+        : undefined;
+  if (!newUploads) return error("Campaign images are invalid.");
+  if (imagesToKeep.length + newUploads.length > MAX_CAMPAIGN_IMAGES)
     return error(`A campaign can have up to ${MAX_CAMPAIGN_IMAGES} images.`);
-  if (uploads.reduce((size, item) => size + item.length, 0) > MAX_CAMPAIGN_IMAGE_UPLOAD_SIZE)
+  if (newUploads.reduce((size, item) => size + item.length, 0) > MAX_CAMPAIGN_IMAGE_UPLOAD_SIZE)
     return error("Campaign images are too large. Choose fewer or smaller images.");
   try {
     const savedImages: string[] = [];
-    for (const upload of uploads) savedImages.push(await saveProfileImage(upload));
-    if (savedImages.length > 0) {
-      campaign.imageUrls = [...(campaign.imageUrls ?? []), ...savedImages];
-      campaign.coverImageUrl ??= savedImages[0];
+    for (const upload of newUploads) savedImages.push(await saveProfileImage(upload));
+    if (retainedImageUrls !== undefined || savedImages.length > 0) {
+      const nextImageUrls = [...imagesToKeep, ...savedImages];
+      campaign.imageUrls = nextImageUrls;
+      if (campaign.coverImageUrl && !nextImageUrls.includes(campaign.coverImageUrl)) {
+        if (nextImageUrls.length > 0) campaign.coverImageUrl = nextImageUrls[0];
+        else delete campaign.coverImageUrl;
+      } else if (!campaign.coverImageUrl && savedImages.length > 0) {
+        campaign.coverImageUrl = savedImages[0];
+      }
     }
   } catch (cause) {
     if (cause instanceof ProfileImageError) return error(cause.message, 400);
@@ -188,7 +216,7 @@ if (method === "POST" && !parts[1]) {
   };
   if (!created.name || !Number.isFinite(created.target))
     return error("Campaign name and target are required.");
-  const imageError = await appendCampaignImages(created, input);
+  const imageError = await updateCampaignImages(created, input);
   if (imageError) return imageError;
   store.campaigns.push(created);
   completeExpiredCampaigns();
@@ -208,7 +236,7 @@ if (method === "PATCH" && campaign) {
     isCampaignEndDateExpired(updatedEndDate)
   )
     return error("Update the campaign end date to a future date before activating it.", 422);
-  const imageError = await appendCampaignImages(campaign, input);
+  const imageError = await updateCampaignImages(campaign, input);
   if (imageError) return imageError;
   Object.assign(campaign, input);
   completeExpiredCampaigns();

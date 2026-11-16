@@ -9,6 +9,8 @@ import {
   ImageIcon,
   Maximize2,
   MessageCircle,
+  Pause,
+  Play,
   ShieldCheck,
   UserRound,
 } from "lucide-react";
@@ -61,12 +63,39 @@ function FundraiserPage() {
   const [giveValue, setGiveValue] = useState(500);
   const [campaignDetailsOpen, setCampaignDetailsOpen] = useState(false);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
+  const [coverSlideIndex, setCoverSlideIndex] = useState(0);
+  const [coverSlideshowPaused, setCoverSlideshowPaused] = useState(false);
+  const [unavailableImages, setUnavailableImages] = useState<Set<string>>(() => new Set());
+  const markImageUnavailable = (url: string) => {
+    setUnavailableImages((current) => new Set(current).add(url));
+  };
   const campaignImages = Array.from(
     new Set([
       ...(data?.campaign.imageUrls ?? []),
       ...(data?.campaign.coverImageUrl ? [data.campaign.coverImageUrl] : []),
     ]),
   );
+  const availableCampaignImages = campaignImages.filter(
+    (image) => !unavailableImages.has(image),
+  );
+  const coverSlides = availableCampaignImages.length
+    ? availableCampaignImages
+    : data?.organisation.logoUrl && !unavailableImages.has(data.organisation.logoUrl)
+      ? [data.organisation.logoUrl]
+      : [];
+  const activeCoverSlide = coverSlides.length ? coverSlideIndex % coverSlides.length : 0;
+  const coverImage = coverSlides[activeCoverSlide] ?? null;
+  useEffect(() => {
+    setCoverSlideIndex(0);
+    setCoverSlideshowPaused(false);
+  }, [slug]);
+  useEffect(() => {
+    if (coverSlides.length < 2 || coverSlideshowPaused) return;
+    const timer = window.setInterval(() => {
+      setCoverSlideIndex((index) => (index + 1) % coverSlides.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [coverSlides.length, coverSlideshowPaused]);
   const movePhoto = (direction: -1 | 1) => {
     if (selectedPhotoIndex === null || campaignImages.length < 2) return;
     setSelectedPhotoIndex(
@@ -96,6 +125,8 @@ function FundraiserPage() {
     setError("");
     setNotFound(false);
     setData(null);
+    setUnavailableImages(new Set());
+    setSelectedPhotoIndex(null);
     if (slug === SAMPLE_FUNDRAISING_SLUG) {
       setData(sampleFundraisingPage);
       setLoading(false);
@@ -183,8 +214,7 @@ function FundraiserPage() {
         </div>
       </div>
     );
-  const coverImage =
-    data.organisation.logoUrl ?? c.coverImageUrl ?? c.imageUrls?.[0] ?? null;
+  const avatarImage = p.avatarUrl;
   const showPhoto = (index: number) => setSelectedPhotoIndex(index);
   const m = data.member;
   const org = data.organisation;
@@ -207,12 +237,19 @@ function FundraiserPage() {
           </span>
         </div>
       )}
-      <div className="relative h-48 overflow-hidden bg-hero sm:h-64 lg:h-72">
+      <div
+        role="region"
+        aria-label="Campaign cover photos"
+        aria-roledescription="carousel"
+        className="relative h-48 overflow-hidden bg-hero sm:h-64 lg:h-72"
+      >
         {coverImage && (
           <img
+            key={coverImage}
             src={coverImage}
             alt={`${p.title} cover`}
-            className="absolute inset-0 h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full animate-in fade-in duration-700 object-cover motion-reduce:animate-none"
+            onError={() => markImageUnavailable(coverImage)}
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-black/5" />
@@ -222,6 +259,41 @@ function FundraiserPage() {
             {c.name}
           </span>
         </div>
+        {coverSlides.length > 1 && (
+          <div className="absolute inset-x-0 bottom-2 z-10 flex items-center justify-center gap-2">
+            <div
+              role="group"
+              aria-label="Choose a cover photo"
+              className="flex items-center gap-2"
+            >
+              {coverSlides.map((image, index) => (
+                <button
+                  key={image}
+                  type="button"
+                  aria-label={`Show cover photo ${index + 1}`}
+                  aria-pressed={index === activeCoverSlide}
+                  onClick={() => setCoverSlideIndex(index)}
+                  className={`size-2.5 rounded-full ring-1 ring-white/80 transition ${
+                    index === activeCoverSlide ? "bg-white" : "bg-black/40 hover:bg-white/70"
+                  }`}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-label={coverSlideshowPaused ? "Resume cover slideshow" : "Pause cover slideshow"}
+              aria-pressed={coverSlideshowPaused}
+              onClick={() => setCoverSlideshowPaused((paused) => !paused)}
+              className="grid size-7 place-items-center rounded-full bg-black/45 text-white ring-1 ring-white/70 transition hover:bg-black/70"
+            >
+              {coverSlideshowPaused ? (
+                <Play className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Pause className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        )}
       </div>
       <div className="relative mx-auto -mt-16 max-w-6xl px-4 pb-16 sm:-mt-20 sm:px-6">
         <div className="grid gap-6 lg:grid-cols-5">
@@ -230,11 +302,12 @@ function FundraiserPage() {
               <div className="h-2 bg-gradient-to-r from-primary via-primary/60 to-primary/20" />
               <div className="p-5 sm:p-7">
               <div className="relative grid size-20 place-items-center overflow-hidden rounded-2xl border-4 border-card bg-primary-soft text-2xl font-bold text-primary shadow-md sm:size-24">
-                {p.avatarUrl ? (
+                {avatarImage && !unavailableImages.has(avatarImage) ? (
                   <img
-                    src={p.avatarUrl}
+                    src={avatarImage}
                     alt={`${m.name} profile`}
                     className="absolute inset-0 h-full w-full object-cover"
+                    onError={() => markImageUnavailable(avatarImage)}
                   />
                 ) : (
                   m.name

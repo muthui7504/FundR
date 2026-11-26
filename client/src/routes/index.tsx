@@ -1,17 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, BarChart3, Building2, CalendarClock, Check, HandCoins, Megaphone, ShieldCheck, Smartphone, Users, UserRound } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BarChart3, Building2, CalendarClock, Check, HandCoins, Megaphone, ShieldCheck, Smartphone, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PublicFooter, PublicHeader } from "@/components/layout/PublicChrome";
-import { EmptyState, ErrorState, ProgressBar } from "@/components/kit";
+import { ProgressBar } from "@/components/kit";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api } from "@/services/api";
-import type { Plan } from "@/types";
-import { formatKES } from "@/utils/format";
-import hero from "@/assets/hero.jpg";
+import hero from "@/assets/hero.webp";
 
 export const Route = createFileRoute("/")({
   head: () => ({
+    links: [{ rel: "preload", as: "image", href: hero, fetchPriority: "high" }],
     meta: [
       { title: "FundR — Fundraising made simple for Kenyan organisations" },
       { name: "description", content: "Run campaigns, accept M-Pesa contributions, track pledges and empower members with personal fundraising pages." },
@@ -32,25 +30,12 @@ const features = [
 ];
 
 function Home() {
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [plansLoading, setPlansLoading] = useState(true);
-  const [plansError, setPlansError] = useState("");
   const [heroLoaded, setHeroLoaded] = useState(false);
-  const loadPlans = useCallback(async () => {
-    setPlansLoading(true);
-    setPlansError("");
-    try {
-      setPlans(await api.subscriptions.plans());
-    } catch (cause) {
-      setPlansError(cause instanceof Error ? cause.message : "Unable to load subscription plans.");
-    } finally {
-      setPlansLoading(false);
-    }
-  }, []);
+  const heroImageRef = useRef<HTMLImageElement>(null);
   useEffect(() => {
-    void loadPlans();
-  }, [loadPlans]);
-  const displayedPlanCount = plansLoading ? 2 : plans.length;
+    const image = heroImageRef.current;
+    if (image?.complete && image.naturalWidth > 0) setHeroLoaded(true);
+  }, []);
   return (
     <div className="min-h-screen bg-background">
       <PublicHeader />
@@ -70,7 +55,7 @@ function Home() {
           </div>
           <div className="relative">
             {!heroLoaded && <Skeleton className="absolute inset-0 aspect-[5/4] rounded-3xl" />}
-            <img src={hero} width={1280} height={1024} alt="Church volunteers in Nairobi in front of their new building" onLoad={() => setHeroLoaded(true)} onError={() => setHeroLoaded(true)} className={`aspect-[5/4] w-full rounded-3xl object-cover shadow-elevated transition-opacity duration-300 ${heroLoaded ? "opacity-100" : "opacity-0"}`} />
+            <img ref={heroImageRef} src={hero} width={1280} height={1024} alt="Church volunteers in Nairobi in front of their new building" fetchPriority="high" decoding="async" onLoad={() => setHeroLoaded(true)} onError={() => setHeroLoaded(true)} className={`aspect-[5/4] w-full rounded-3xl object-cover shadow-elevated transition-opacity duration-300 ${heroLoaded ? "opacity-100" : "opacity-0"}`} />
             <div className="absolute -bottom-6 left-4 right-4 rounded-2xl border bg-card p-4 shadow-card sm:left-auto sm:right-6 sm:w-72">
               <p className="text-xs text-muted-foreground">Church Building Fund</p>
               <p className="mt-1 text-xl font-bold">KSh 2.26M <span className="text-sm font-normal text-muted-foreground">of 5M</span></p>
@@ -117,6 +102,7 @@ function Home() {
         </ul>
       </section>
 
+      {/*
       <section id="pricing" className="border-t bg-card py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mx-auto max-w-3xl text-center">
@@ -217,6 +203,7 @@ function Home() {
           )}
         </div>
       </section>
+      */}
       <PublicFooter />
     </div>
   );

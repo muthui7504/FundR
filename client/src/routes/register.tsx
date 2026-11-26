@@ -289,6 +289,6 @@ function Register() {
 
 function PasswordRequirements({ password }: { password: string }) {
   const checks = passwordChecks(password);
-  const values = [checks.length, checks.uppercase, checks.lowercase, checks.number, checks.special, checks.noSequentialNumbers];
+  const values = [checks.length, checks.uppercase, checks.lowercase, checks.number, checks.special];
   return <ul className="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-2">{passwordRequirements.map((requirement, index) => <li key={requirement} className={values[index] ? "text-success" : ""}>{values[index] ? "✓" : "○"} {requirement}</li>)}</ul>;
 }

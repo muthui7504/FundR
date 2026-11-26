@@ -35,8 +35,23 @@ model AppUser {
   memberId      String?
   createdAt     DateTime                 @default(now())
   memberships   OrganisationMembership[]
+  passwordReset PasswordReset?
 
   @@index([orgId])
+}
+
+model PasswordReset {
+  id              String   @id
+  userId          String   @unique
+  tokenHash       String   @unique
+  codeHash        String
+  attempts        Int      @default(0)
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  user            AppUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }
 
 model EmailVerification {

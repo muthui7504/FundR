@@ -18,5 +18,7 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      - key: PUBLIC_APP_URL
+        value: https://fundr.co.ke
       - key: PLATFORM_DARAJA_CALLBACK_URL
         value: https://fundraise-api-pni1.onrender.com/api/subscriptions/mpesa/callback

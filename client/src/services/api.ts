@@ -159,9 +159,18 @@ export const api = {
 
     logout: () => post("/auth/logout"),
 
-    forgotPassword: (email: string) => post("/auth/forgot-password", { email }),
+    forgotPassword: (email: string) =>
+      post<{ success: boolean; message: string }>("/auth/forgot-password", { email }),
 
-    resetPassword: (data: { token: string; password: string }) =>
+    verifyPasswordReset: (data: { email: string; code: string }) =>
+      post<{ success: boolean; data: { email: string } }>("/auth/verify-password-reset", data),
+
+    resetPassword: (data: {
+      token?: string;
+      email?: string;
+      code?: string;
+      password: string;
+    }) =>
       post("/auth/reset-password", data),
   },
 

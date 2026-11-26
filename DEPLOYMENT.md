@@ -34,8 +34,12 @@ In Render, create a Blueprint from the GitHub repository and select the root
 - `BREVO_API_KEY`: a Brevo transactional email API key. Registration requires
   email verification, so account creation will not work until this is set.
 - `SMTP_FROM`: an email address verified as a sender in Brevo.
+- `PUBLIC_APP_URL`: the canonical client origin used in password-reset links
+  (for example, `https://fundr.co.ke`). The API defaults to that origin.
 
-The API sends verification mail through Brevo's HTTPS API. Render's free tier
+The API sends verification and password-reset mail through Brevo's HTTPS API.
+Password resets send both a secure link and a six-digit code, each valid for
+15 minutes. Render's free tier
 blocks outbound SMTP ports, so SMTP credentials will not work there.
 
 For durable fundraising image storage, create a private Cloudflare R2 bucket
@@ -62,10 +66,12 @@ the Render API origin only (scheme and hostname, no path), for example
 The Worker proxies same-origin `/api` requests to the API, preserving the
 HTTP-only session cookie without relying on third-party cookies. `VITE_API_BASE_URL`
 can remain unset because the client defaults to `/api`. Set
-`VITE_GOOGLE_CLIENT_ID` as a Cloudflare build variable (not only a runtime
-variable) if Google member sign-in is enabled, and configure that client ID's
-allowed origin in Google Cloud. Changing this variable requires a new client
-build before it is available in the login bundle.
+`VITE_PUBLIC_APP_URL` as a Cloudflare build variable to the canonical public
+origin, `https://fundr.co.ke`, so generated campaign and invitation links use
+the configured domain. Set `VITE_GOOGLE_CLIENT_ID` as a Cloudflare build
+variable (not only a runtime variable) if Google member sign-in is enabled, and
+configure that client ID's allowed origin in Google Cloud. Changing these
+variables requires a new client build before they are available in the client.
 
 ## Limitations to address before production
 

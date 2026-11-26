@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sendEmailVerificationCode } from "./email-service";
+import { sendEmailVerificationCode, sendPasswordResetEmail } from "./email-service";
 
 test("Brevo sends verification email through its HTTPS API", async () => {
   const originalApiKey = process.env.BREVO_API_KEY;
@@ -54,6 +54,41 @@ test("Brevo errors are surfaced without exposing API response contents", async (
       sendEmailVerificationCode("member@example.test", "Sam", "123456"),
       /Brevo email API request failed with status 401/,
     );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalApiKey === undefined) delete process.env.BREVO_API_KEY;
+    else process.env.BREVO_API_KEY = originalApiKey;
+    if (originalFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = originalFrom;
+  }
+});
+
+test("Brevo password reset email includes both the link and code", async () => {
+  const originalApiKey = process.env.BREVO_API_KEY;
+  const originalFrom = process.env.SMTP_FROM;
+  const originalFetch = globalThis.fetch;
+  let requestBody: Record<string, unknown> | undefined;
+
+  process.env.BREVO_API_KEY = "brevo-test-key";
+  process.env.SMTP_FROM = "verified@example.test";
+  globalThis.fetch = async (_input, init) => {
+    requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(null, { status: 201 });
+  };
+
+  try {
+    await sendPasswordResetEmail(
+      "member@example.test",
+      "Sam <Member>",
+      "123456",
+      "https://fundr.co.ke/reset-password#token=secure-token",
+    );
+    assert.match(String(requestBody?.subject), /Reset your FundR password/);
+    assert.match(String(requestBody?.textContent), /123456/);
+    assert.match(String(requestBody?.textContent), /https:\/\/fundr\.co\.ke\/reset-password#token=secure-token/);
+    assert.match(String(requestBody?.htmlContent), /Sam &lt;Member&gt;/);
+    assert.match(String(requestBody?.htmlContent), /https:\/\/fundr\.co\.ke\/reset-password#token=secure-token/);
+    assert.match(String(requestBody?.htmlContent), /123456/);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalApiKey === undefined) delete process.env.BREVO_API_KEY;

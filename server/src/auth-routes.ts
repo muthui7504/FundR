@@ -11,14 +11,26 @@ import {
   validateOrganisationInvitation,
 } from "./membership-service";
 import { OAuth2Client } from "google-auth-library";
-import { randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { sendEmailVerificationCode } from "./email-service";
+import { sendEmailVerificationCode, sendPasswordResetEmail } from "./email-service";
+import { sessions } from "./api-context";
 import type { Prisma } from "@prisma/client";
 
 const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
 const EMAIL_CODE_RESEND_DELAY_MS = 60 * 1000;
 const EMAIL_CODE_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_RESEND_DELAY_MS = 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_GENERIC_MESSAGE =
+  "If an account exists for this email, we have sent a password reset link and code.";
+const INVALID_PASSWORD_RESET_MESSAGE =
+  "The reset link or code is invalid or has expired. Request a new reset email and try again.";
+
+function hashResetToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
 
 type PendingRegistration = {
   name: string;
@@ -446,10 +458,197 @@ return json({ success: true }, 200, {
   "set-cookie": "fundraise_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
 });
   }
-  if (method === "POST" && path === "auth/forgot-password")
-return json({ success: true, message: "If the account exists, a reset link has been sent." });
-  if (method === "POST" && path === "auth/reset-password")
-return json({ success: true, message: "Password reset successfully." });
+ if (method === "POST" && path === "auth/forgot-password") {
+   if (!databaseEnabled)
+     return error("Password reset requires the configured PostgreSQL database.", 503);
+
+   const input = await body(request);
+   const email = stringValue(input.email).trim().toLowerCase();
+   if (!/^\S+@\S+\.\S+$/.test(email))
+     return error("Enter a valid email address.", 400);
+
+   const account = await prisma.appUser.findUnique({
+     where: { email },
+     select: { id: true, email: true, firstName: true, lastName: true },
+   });
+   if (!account)
+     return json({ success: true, message: PASSWORD_RESET_GENERIC_MESSAGE }, 202);
+
+   const existingReset = await prisma.passwordReset.findUnique({
+     where: { userId: account.id },
+     select: { createdAt: true },
+   });
+   if (
+     existingReset &&
+     Date.now() - existingReset.createdAt.getTime() < PASSWORD_RESET_RESEND_DELAY_MS
+   )
+     return json({ success: true, message: PASSWORD_RESET_GENERIC_MESSAGE }, 202);
+
+   const token = randomBytes(32).toString("base64url");
+   const code = String(randomInt(100_000, 1_000_000));
+   const tokenHash = hashResetToken(token);
+   const codeHash = await bcrypt.hash(code, 10);
+   const now = new Date();
+   const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+   const resetId = crypto.randomUUID();
+
+   await prisma.passwordReset.upsert({
+     where: { userId: account.id },
+     create: {
+       id: resetId,
+       userId: account.id,
+       tokenHash,
+       codeHash,
+       attempts: 0,
+       expiresAt,
+       createdAt: now,
+     },
+     update: {
+       id: resetId,
+       tokenHash,
+       codeHash,
+       attempts: 0,
+       expiresAt,
+       createdAt: now,
+     },
+   });
+
+   try {
+     const publicOrigin = process.env.PUBLIC_APP_URL?.trim() || "https://fundr.co.ke";
+     const resetUrl = new URL("/reset-password", publicOrigin);
+     resetUrl.hash = new URLSearchParams({ token }).toString();
+     await sendPasswordResetEmail(
+       account.email,
+       [account.firstName, account.lastName].filter(Boolean).join(" ") || account.email,
+       code,
+       resetUrl.toString(),
+     );
+   } catch (cause) {
+     console.error("Unable to send password reset email.", cause);
+     await prisma.passwordReset.deleteMany({ where: { id: resetId, userId: account.id } });
+   }
+
+   return json({ success: true, message: PASSWORD_RESET_GENERIC_MESSAGE }, 202);
+ }
+ if (method === "POST" && path === "auth/verify-password-reset") {
+   if (!databaseEnabled)
+     return error("Password reset requires the configured PostgreSQL database.", 503);
+
+   const input = await body(request);
+   const email = stringValue(input.email).trim().toLowerCase();
+   const code = stringValue(input.code).trim();
+   if (!/^\S+@\S+\.\S+$/.test(email) || !/^\d{6}$/.test(code))
+     return error("Enter your email address and the six-digit reset code.", 400);
+
+   const account = await prisma.appUser.findUnique({
+     where: { email },
+     select: { id: true },
+   });
+   const reset = account
+     ? await prisma.passwordReset.findUnique({ where: { userId: account.id } })
+     : null;
+   if (!reset)
+     return error(INVALID_PASSWORD_RESET_MESSAGE, 400);
+   if (reset.expiresAt <= new Date()) {
+     await prisma.passwordReset.deleteMany({ where: { id: reset.id } });
+     return error(INVALID_PASSWORD_RESET_MESSAGE, 410);
+   }
+   if (reset.attempts >= PASSWORD_RESET_MAX_ATTEMPTS)
+     return error(INVALID_PASSWORD_RESET_MESSAGE, 400);
+   if (!(await bcrypt.compare(code, reset.codeHash))) {
+     await prisma.passwordReset.updateMany({
+       where: {
+         id: reset.id,
+         attempts: { lt: PASSWORD_RESET_MAX_ATTEMPTS },
+         expiresAt: { gt: new Date() },
+       },
+       data: { attempts: { increment: 1 } },
+     });
+     return error(INVALID_PASSWORD_RESET_MESSAGE, 400);
+   }
+
+   return json({ success: true, data: { email } });
+ }
+ if (method === "POST" && path === "auth/reset-password") {
+   if (!databaseEnabled)
+     return error("Password reset requires the configured PostgreSQL database.", 503);
+
+   const input = await body(request);
+   const token = stringValue(input.token).trim();
+   const email = stringValue(input.email).trim().toLowerCase();
+   const code = stringValue(input.code).trim();
+   const password = stringValue(input.password);
+   if (!isStrongPassword(password))
+     return error(strongPasswordMessage, 400);
+   if ((!token && !/^\S+@\S+\.\S+$/.test(email)) || (!token && !/^\d{6}$/.test(code)))
+     return error("Use the reset link or enter the email address and six-digit reset code.", 400);
+
+   const reset = token
+     ? await prisma.passwordReset.findUnique({
+         where: { tokenHash: hashResetToken(token) },
+       })
+     : await (async () => {
+         const account = await prisma.appUser.findUnique({
+           where: { email },
+           select: { id: true },
+         });
+         return account
+           ? prisma.passwordReset.findUnique({ where: { userId: account.id } })
+           : null;
+       })();
+   if (!reset)
+     return error(INVALID_PASSWORD_RESET_MESSAGE, 400);
+   if (reset.expiresAt <= new Date()) {
+     await prisma.passwordReset.deleteMany({ where: { id: reset.id } });
+     return error(INVALID_PASSWORD_RESET_MESSAGE, 410);
+   }
+   if (!token) {
+     if (reset.attempts >= PASSWORD_RESET_MAX_ATTEMPTS)
+       return error(INVALID_PASSWORD_RESET_MESSAGE, 400);
+     if (!(await bcrypt.compare(code, reset.codeHash))) {
+       await prisma.passwordReset.updateMany({
+         where: {
+           id: reset.id,
+           attempts: { lt: PASSWORD_RESET_MAX_ATTEMPTS },
+           expiresAt: { gt: new Date() },
+         },
+         data: { attempts: { increment: 1 } },
+       });
+       return error(INVALID_PASSWORD_RESET_MESSAGE, 400);
+     }
+   }
+
+   const passwordHash = await bcrypt.hash(password, 12);
+   const now = new Date();
+   const updated = await prisma.$transaction(async (transaction) => {
+     const consumed = await transaction.passwordReset.deleteMany({
+       where: {
+         id: reset.id,
+         ...(token ? { tokenHash: reset.tokenHash } : { codeHash: reset.codeHash }),
+         expiresAt: { gt: now },
+         ...(!token ? { attempts: { lt: PASSWORD_RESET_MAX_ATTEMPTS } } : {}),
+       },
+     });
+     if (consumed.count !== 1) return false;
+
+     await transaction.appUser.update({
+       where: { id: reset.userId },
+       data: { password: passwordHash },
+     });
+     await transaction.session.deleteMany({ where: { userId: reset.userId } });
+     return true;
+   });
+   if (!updated)
+     return error("This reset request has already been used or expired. Request a new reset email.", 409);
+
+   for (const [sessionId, session] of sessions) {
+     if (session.userId === reset.userId) sessions.delete(sessionId);
+   }
+   const storedUser = store.users.find((user) => user.id === reset.userId);
+   if (storedUser) storedUser.password = passwordHash;
+
+   return json({ success: true, message: "Password reset successfully." });
+ }
 
   return undefined;
 }
